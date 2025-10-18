@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>E-Fun 3D Shooting—Robots</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    html,body { height:100%; margin:0; background:#000; overflow:hidden; font-family:Arial, Helvetica, sans-serif; }
+    #gameCanvas { width:100%; height:100%; display:block; }
+    #ui {
+      position: absolute; right: 12px; top: 12px;
+      width: 260px; background: rgba(10,12,18,0.8);
+      color: #e6eef8; padding: 12px; border-radius: 8px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.6);
+      backdrop-filter: blur(2px);
+    }
+    #ui h2 { margin:0 0 8px 0; font-size:18px; color:#8ef; }
+    .stat { display:flex; justify-content:space-between; padding:6px 0; font-size:14px; }
+    .buttons { margin-top:10px; display:flex; gap:8px; }
+    button { flex:1; padding:8px; border-radius:6px; border: none; cursor:pointer; font-weight:600;}
+    button#nextBtn { background:#2a9d8f; color:#fff; }
+    button#retryBtn { background:#e76f51; color:#fff; }
+    #message {
+      position:absolute; left:50%; transform:translateX(-50%); top:10%;
+      color:#ffd; font-size:22px; background:rgba(0,0,0,0.5); padding:8px 14px; border-radius:10px;
+    }
+    a{
+      text-decoration: none;
+      color: #000;
+    }
+    #tips { position:absolute; left:12px; bottom:12px; color:#ddd; background:rgba(0,0,0,0.5); padding:8px 12px; border-radius:8px; font-size:13px; }
+    canvas { display:block; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h2>Enemy Intel</h2>
+    <div class="stat"><div>Level</div><div id="level">1</div></div>
+    <div class="stat"><div>Enemies Remaining</div><div id="enemies">0</div></div>
+    <div class="stat"><div>Score</div><div id="score">0</div></div>
+    <div class="stat"><div>Lives</div><div id="lives">3</div></div>
+    <div class="stat"><div>Ammo</div><div id="ammo">∞</div></div>
+    <div id="rewardInfo" style="margin-top:8px; font-size:13px; color:#ffa;">Next big reward at level: <span id="nextRewardLevel">6</span></div>
+    <div class="buttons">
+      <button id="nextBtn" disabled>Next Level</button>
+      <button><a href="./index.html">Home</a></button>
+      <button id="retryBtn">Retry</button>
+    </div>
+  </div>
+
+  <div id="message" style="display:none"></div>
+  <div id="tips">Move: W/A/S/D or arrows — Shoot: Click or Space</div>
+
+  <!-- Three.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+  // ---- Game constants and state ----
+  const STATE = {
+    level: 1,
+    baseEnemies: 6,
+    enemiesPerLevelIncrease: 4,
+    score: 0,
+    lives: 3,
+    inLevel: true,
+    enemies: [],
+    bullets: [],
+    pickups: [],
+    rewardEvery: 6, // reward every 6 levels
+  };
+
+  // ---- Three.js setup ----
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x06060a);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.physicallyCorrectLights = true;
+  document.body.appendChild(renderer.domElement);
+
+  // Camera: top-down / bird's eye
+  const aspect = window.innerWidth / window.innerHeight;
+  const camera = new THREE.OrthographicCamera( -30*aspect, 30*aspect, 30, -30, 0.1, 500 );
+  camera.position.set(0, 80, 0);
+  camera.lookAt(0,0,0);
+
+  // Resize handling
+  window.addEventListener('resize', () => {
+    const aspect = window.innerWidth / window.innerHeight;
+    camera.left = -30*aspect; camera.right = 30*aspect;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Lighting
+  const hemi = new THREE.HemisphereLight(0x99ccff, 0x222233, 0.7);
+  scene.add(hemi);
+  const dir = new THREE.DirectionalLight(0xffddcc, 1.0);
+  dir.position.set(10,30,20);
+  dir.castShadow = true;
+  dir.shadow.mapSize.set(1024,1024);
+  scene.add(dir);
+
+  // Floor
+  const floorGeo = new THREE.PlaneGeometry(200,200,4,4);
+  const floorMat = new THREE.MeshStandardMaterial({ color:0x11121a });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI/2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // Neon city lights (visual only)
+  const neonGroup = new THREE.Group();
+  for(let i=0;i<40;i++){
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,6,8), new THREE.MeshBasicMaterial({color: new THREE.Color().setHSL(Math.random()*0.7+0.1,0.9,0.6)}));
+    cyl.position.set((Math.random()-0.5)*140,3,(Math.random()-0.5)*140);
+    neonGroup.add(cyl);
+  }
+  scene.add(neonGroup);
+
+  // ---- Maze (city) generation (simple obstacle grid) ----
+  const mazeGroup = new THREE.Group();
+  const mazeSize = 20; // grid size (for obstacles)
+  const cell = 6;
+  const wallMaterial = new THREE.MeshStandardMaterial({ color:0x20232b });
+  const walls = []; // store walls for collision checks
+
+  // Create a simple maze-like pattern using random or Perlin-like approach:
+  for(let x=-mazeSize/2; x<mazeSize/2; x++){
+    for(let z=-mazeSize/2; z<mazeSize/2; z++){
+      // Add walls with probability, but keep paths by clearing some center area
+      const rnd = Math.random();
+      const px = x*cell, pz = z*cell;
+      const distanceFromCenter = Math.hypot(px, pz);
+      if(rnd > 0.78 || (Math.random()>0.92 && distanceFromCenter>10)){
+        const h = 6 + Math.random()*6;
+        const box = new THREE.Mesh(new THREE.BoxGeometry(cell*0.9, h, cell*0.9), wallMaterial);
+        box.position.set(px, h/2, pz);
+        box.castShadow = true; box.receiveShadow = true;
+        mazeGroup.add(box);
+        walls.push(box);
+      }
+    }
+  }
+
+  // carve a guaranteed central arena area for initial player spawning
+  for(let i=-2;i<=2;i++){
+    for(let j=-2;j<=2;j++){
+      // Remove walls near center area
+      const px = i*cell, pz = j*cell;
+      mazeGroup.children = mazeGroup.children.filter(m=> !(Math.abs(m.position.x-px)<1 && Math.abs(m.position.z-pz)<1));
+    }
+  }
+  scene.add(mazeGroup);
+
+  // ---- Player (soldier) ----
+  const player = new THREE.Mesh(new THREE.CylinderGeometry(1.2,1.6,2.8,8), new THREE.MeshStandardMaterial({color:0x7fb3ff}));
+  player.rotation.x = -Math.PI/2; // flatten slightly for top-down appearance
+  player.position.set(0,1.6,0);
+  player.castShadow = true;
+  scene.add(player);
+  player.userData = { speed: 0.35, radius: 1.4, alive:true };
+
+  // Weapon / firing
+  let canShoot = true;
+
+  // ---- Enemies (robots) ----
+  function spawnEnemyAt(pos){
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1.0, 12, 10), new THREE.MeshStandardMaterial({color:0xff6666}));
+    body.position.set(pos.x,1.0,pos.z);
+    body.userData = { speed: 0.05 + Math.random()*0.06, hp:1, radius:1.0 };
+    body.castShadow = true;
+    scene.add(body);
+    STATE.enemies.push(body);
+  }
+
+  function spawnEnemiesForLevel(level){
+    const count = STATE.baseEnemies + (level-1) * STATE.enemiesPerLevelIncrease;
+    const area = 80;
+    for(let i=0;i<count;i++){
+      // spawn at random edge positions further from player
+      let x = (Math.random()<0.5? -1:1) * (20 + Math.random()*50);
+      let z = (Math.random()-0.5) * (area/2);
+      if(Math.random()>0.5){ x = (Math.random()-0.5) * (area/2); z = (Math.random()<0.5? -1:1) * (20 + Math.random()*50); }
+      spawnEnemyAt(new THREE.Vector3(x,0,z));
+    }
+    updateUI();
+  }
+
+  // ---- Bullets ----
+  function fireBullet(origin, dir){
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.25,8,6), new THREE.MeshStandardMaterial({color:0xffdd66, emissive:0xffcc66}));
+    b.position.copy(origin);
+    b.userData = { dir: dir.clone().normalize(), speed: 1.5, life: 180, radius:0.25 };
+    b.castShadow = false;
+    scene.add(b);
+    STATE.bullets.push(b);
+  }
+
+  // ---- Pickups (rewards every 6 levels) ----
+  function spawnPickupAt(pos, type){
+    const geo = new THREE.BoxGeometry(1.2,1.2,1.2);
+    const colorMap = { money:0xffcc00, gold:0xff9933, gun:0x66ccff, life:0x66ff88, bomb:0xff6677 };
+    const mat = new THREE.MeshStandardMaterial({ color: colorMap[type] || 0xffffff, emissive: 0x222222 });
+    const p = new THREE.Mesh(geo, mat);
+    p.position.set(pos.x, 1.2, pos.z);
+    p.userData = { type };
+    scene.add(p);
+    STATE.pickups.push(p);
+  }
+
+  // spawn reward on level complete if target level is multiple of rewardEvery
+  function spawnLevelRewardIfNeeded(level){
+    if(level % STATE.rewardEvery === 0){
+      // spawn a random pickup in center area
+      const types = ['money','gold','gun','life','bomb'];
+      const type = types[Math.floor(Math.random()*types.length)];
+      spawnPickupAt(new THREE.Vector3((Math.random()-0.5)*8,0,(Math.random()-0.5)*8), type);
+      showMessage("Reward: " + type.toUpperCase() + " spawned! Collect it.");
+    }
+    document.getElementById('nextRewardLevel').innerText = Math.ceil((level+1)/STATE.rewardEvery)*STATE.rewardEvery;
+  }
+
+  // ---- UI helpers ----
+  function updateUI(){
+    document.getElementById('enemies').innerText = STATE.enemies.length;
+    document.getElementById('level').innerText = STATE.level;
+    document.getElementById('score').innerText = STATE.score;
+    document.getElementById('lives').innerText = STATE.lives;
+  }
+  function showMessage(text, timeout=3000){
+    const el = document.getElementById('message');
+    el.innerText = text;
+    el.style.display = 'block';
+    if(timeout>0){
+      clearTimeout(el._t);
+      el._t = setTimeout(()=> el.style.display='none', timeout);
+    }
+  }
+
+  // ---- Simple collision helpers ----
+  function sphereCollides(aPos, aR, bPos, bR){
+    return aPos.distanceTo(bPos) <= (aR + bR);
+  }
+
+  // ---- Input handling ----
+  const keys = {};
+  window.addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; if(e.key===' '){ e.preventDefault(); shoot(); }});
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+  // mouse for shooting direction
+  let mouse = new THREE.Vector2();
+  renderer.domElement.addEventListener('mousemove', (ev) => {
+    // convert mouse to world ground position for direction
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  });
+  renderer.domElement.addEventListener('mousedown', (ev)=> {
+    shoot();
+  });
+
+  function shoot(){
+    if(!player.userData.alive) return;
+    // direction is from player to mouse projected onto ground plane
+    const vector = new THREE.Vector3(mouse.x, mouse.y, 0.5).unproject(camera);
+    const dir = new THREE.Vector3().subVectors(vector, player.position);
+    dir.y = 0;
+    fireBullet(new THREE.Vector3(player.position.x, 1.2, player.position.z), dir);
+  }
+
+  // ---- Game controls (buttons) ----
+  const nextBtn = document.getElementById('nextBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  nextBtn.addEventListener('click', ()=> {
+    if(nextBtn.disabled) return;
+    startLevel(STATE.level + 1);
+  });
+  retryBtn.addEventListener('click', ()=> {
+    startLevel(STATE.level);
+  });
+
+  // ---- Start / Reset Level ----
+  function clearLevel(){
+    STATE.enemies.forEach(e=> scene.remove(e));
+    STATE.bullets.forEach(b=> scene.remove(b));
+    STATE.pickups.forEach(p=> scene.remove(p));
+    STATE.enemies = []; STATE.bullets = []; STATE.pickups = [];
+    nextBtn.disabled = true;
+    STATE.inLevel = true;
+  }
+
+  function startLevel(level){
+    clearLevel();
+    STATE.level = level;
+    player.position.set(0,1.6,0);
+    player.userData.alive = true;
+    spawnEnemiesForLevel(level);
+    spawnLevelRewardIfNeeded(level); // spawns pickup if level multiple of rewardEvery
+    showMessage("Level " + level + " — Survive and destroy all robots!");
+    updateUI();
+  }
+
+  // ---- Game loop ----
+  function animate(){
+    requestAnimationFrame(animate);
+
+    // Player movement
+    if(player.userData.alive){
+      let mvx = 0, mvz = 0;
+      if(keys['w'] || keys['arrowup']) mvz -= 1;
+      if(keys['s'] || keys['arrowdown']) mvz += 1;
+      if(keys['a'] || keys['arrowleft']) mvx -= 1;
+      if(keys['d'] || keys['arrowright']) mvx += 1;
+      const len = Math.hypot(mvx,mvz);
+      if(len>0){
+        mvx /= len; mvz /= len;
+        const nx = player.position.x + mvx * player.userData.speed;
+        const nz = player.position.z + mvz * player.userData.speed;
+        // simple wall collision: test prospective position against maze walls
+        let blocked = false;
+        for(const w of walls){
+          const dx = nx - w.position.x;
+          const dz = nz - w.position.z;
+          const half = (w.geometry.parameters.width || w.geometry.parameters.depth || 6) * 0.5;
+          // approximate box collision by circle-box distance
+          const closestX = Math.max(w.position.x - half, Math.min(nx, w.position.x + half));
+          const closestZ = Math.max(w.position.z - half, Math.min(nz, w.position.z + half));
+          const dist = Math.hypot(nx - closestX, nz - closestZ);
+          if(dist < player.userData.radius + 0.4){ blocked = true; break; }
+        }
+        if(!blocked){
+          player.position.x = nx;
+          player.position.z = nz;
+        }
+      }
+    }
+
+    // Enemies behavior - simple seek player
+    for(let i=STATE.enemies.length-1;i>=0;i--){
+      const e = STATE.enemies[i];
+      if(!e) continue;
+      const dir = new THREE.Vector3().subVectors(player.position, e.position);
+      dir.y = 0;
+      dir.normalize();
+      e.position.x += dir.x * e.userData.speed;
+      e.position.z += dir.z * e.userData.speed;
+
+      // enemy-player collision
+      if(player.userData.alive && sphereCollides(player.position, player.userData.radius, e.position, e.userData.radius)){
+        // damage player
+        STATE.lives -= 1;
+        updateUI();
+        // knockback enemy a bit
+        e.position.x -= dir.x * 4;
+        e.position.z -= dir.z * 4;
+        showMessage("You've been hit! Lives: " + STATE.lives, 1600);
+        if(STATE.lives <= 0){
+          player.userData.alive = false;
+          showMessage("Game Over — Press Retry", 4000);
+          STATE.inLevel = false;
+          nextBtn.disabled = true;
+        }
+      }
+
+      // check collision with bullets
+      for(let bI = STATE.bullets.length-1; bI>=0; bI--){
+        const b = STATE.bullets[bI];
+        if(!b) continue;
+        if(sphereCollides(e.position, e.userData.radius, b.position, b.userData.radius)){
+          // hit
+          e.userData.hp -= 1;
+          // destroy bullet
+          scene.remove(b);
+          STATE.bullets.splice(bI,1);
+          if(e.userData.hp <= 0){
+            // enemy destroyed
+            scene.remove(e);
+            STATE.enemies.splice(i,1);
+            STATE.score += 100;
+            updateUI();
+            break;
+          }
+        }
+      }
+    }
+
+    // Bullets update
+    for(let i=STATE.bullets.length-1;i>=0;i--){
+      const b = STATE.bullets[i];
+      b.position.add(b.userData.dir.clone().multiplyScalar(b.userData.speed));
+      b.userData.life--;
+      if(b.userData.life<=0){
+        scene.remove(b);
+        STATE.bullets.splice(i,1);
+      }
+    }
+
+    // Pickup collection
+    for(let i=STATE.pickups.length-1;i>=0;i--){
+      const p = STATE.pickups[i];
+      if(sphereCollides(player.position, player.userData.radius, p.position, 0.9)){
+        const type = p.userData.type;
+        if(type==='money' || type==='gold'){
+          STATE.score += (type==='money'? 200: 500);
+          showMessage("Collected " + type + "!");
+        } else if(type==='gun'){
+          // temporary faster bullets
+          STATE.bullets.forEach(b=> b.userData.speed *= 1.2); // buff existing bullets slightly
+          showMessage("Gun upgrade! Bullets stronger.");
+        } else if(type==='life'){
+          STATE.lives += 1;
+          showMessage("Extra life!");
+        } else if(type==='bomb'){
+          // clear all enemies
+          const removed = STATE.enemies.length;
+          STATE.enemies.forEach(e=> scene.remove(e));
+          STATE.enemies = [];
+          STATE.score += removed * 50;
+          showMessage("Bomb used! Cleared " + removed + " enemies.");
+        }
+        scene.remove(p);
+        STATE.pickups.splice(i,1);
+        updateUI();
+      }
+    }
+
+    // Check level clear
+    if(STATE.inLevel && STATE.enemies.length === 0){
+      STATE.inLevel = false;
+      showMessage("LEVEL CLEARED!", 2500);
+      nextBtn.disabled = false;
+      // spawn level reward if needed
+      spawnLevelRewardIfNeeded(STATE.level);
+    }
+
+    // camera follow player (top-down)
+    camera.position.x = player.position.x;
+    camera.position.z = player.position.z;
+    camera.updateProjectionMatrix();
+    camera.lookAt(player.position.x, 0, player.position.z);
+
+    updateUI();
+    renderer.render(scene, camera);
+  }
+
+  // ---- Initialize game ----
+  startLevel(1);
+  animate();
+  
+  </script>
+</body>
+</html>

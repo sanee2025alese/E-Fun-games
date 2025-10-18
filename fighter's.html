@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>E-Fun 3D Arena Fighting Game — HTML/CSS/JS</title>
+  <style>
+    html,body { height:100%; margin:0; background:#0b0f1a; font-family:Inter, system-ui, Arial; }
+    #game { width:100%; height:100vh; display:block; }
+    .ui {
+      position: absolute; left:0; right:0; top:0; pointer-events:none;
+      display:flex; justify-content:space-between; padding:18px; gap:10px;
+    }
+    .hud { pointer-events:auto; width:48%; max-width:520px; }
+    .bar-wrap { background: rgba(255,255,255,0.06); border-radius:12px; padding:8px; }
+    .bar { height:22px; background: linear-gradient(90deg,#8ef,#56f); border-radius:10px; width:100%; transform-origin:left; }
+    .label { color:#dfe9ff; font-weight:700; font-size:14px; margin-bottom:6px; }
+    #centerMsg{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); color:#fff; text-align:center; pointer-events:none; }
+    #controls { position: absolute; left:50%; bottom:16px; transform:translateX(-50%); color:#cfd8ffcc; background:rgba(0,0,0,0.25); padding:8px 12px; border-radius:999px; font-size:13px; pointer-events:auto; }
+    #overlay{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+    .btn{ pointer-events:auto; padding:10px 16px; background:linear-gradient(180deg,#2a2f6b,#1b1f44); color:#fff; border-radius:10px; border:1px solid rgba(255,255,255,0.06); cursor:pointer; }
+    .small{ font-size:12px; opacity:0.9 }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="ui">
+    <div class="hud" id="hud1">
+      <div class="label">Player 1</div>
+      <div class="bar-wrap"><div id="hp1" class="bar" style="width:100%"></div></div>
+    </div>
+    <div class="hud" id="hud2" style="text-align:right;">
+      <div class="label">Player 2</div>
+      <div class="bar-wrap"><div id="hp2" class="bar" style="width:100%"></div></div>
+    </div>
+  </div>
+
+  <div id="centerMsg"></div>
+  <div id="controls">Controls — Player1: A/D move • W jump • S light • E heavy — Player2: ←/→ move • ↑ jump • , light • . heavy • Toggle CPU: C • Pause: P • Restart: R</div>
+  <div id="overlay"></div>
+
+  <!-- Three.js from CDN -->
+  <script src="https://unpkg.com/three@0.152.2/build/three.min.js"></script>
+
+  <script>
+  const canvas = document.getElementById('game');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha:false });
+  renderer.setPixelRatio(window.devicePixelRatio);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b0f1a);
+
+  const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 1000);
+  camera.position.set(0, 8, 18);
+
+  function onWindowResize(){
+    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  }
+  addEventListener('resize', onWindowResize, false);
+  onWindowResize();
+
+  const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+  dir.position.set(5,10,2);
+  scene.add(dir);
+
+  const amb = new THREE.AmbientLight(0xffffff, 0.35);
+  scene.add(amb);
+
+  const arena = new THREE.Group();
+  const floorGeo = new THREE.CircleGeometry(12, 64);
+  const floorMat = new THREE.MeshStandardMaterial({ color:0x071233, metalness:0.1, roughness:0.6 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI/2; floor.receiveShadow = true;
+  arena.add(floor);
+
+  const ringGeo = new THREE.TorusGeometry(12.2, 0.6, 16, 128);
+  const ringMat = new THREE.MeshStandardMaterial({ color:0x1b1f55, emissive:0x112266, emissiveIntensity:0.6, roughness:0.7 });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = Math.PI/2; ring.position.y = 0.02;
+  arena.add(ring);
+
+  scene.add(arena);
+
+  function createFighter(colorPrimary, colorAccent){
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshToonMaterial({ color: colorPrimary });
+    const accentMat = new THREE.MeshToonMaterial({ color: colorAccent });
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 12), new THREE.MeshToonMaterial({ color:0xffe0d6 }));
+    head.position.y = 2.6; head.scale.set(1,1.05,0.95);
+    group.add(head);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(1,1.6,4,8), bodyMat);
+    torso.position.y = 1.0; torso.scale.set(1.1,1,0.7);
+    group.add(torso);
+    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.25,0.32,1.2,8), bodyMat);
+    legL.position.set(-0.5, -0.6, 0); group.add(legL);
+    const legR = legL.clone(); legR.position.x = 0.5; group.add(legR);
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.18,0.18,1.0,8), bodyMat); armL.position.set(-1.2,1.2,0); group.add(armL);
+    const armR = armL.clone(); armR.position.x = 1.2; group.add(armR);
+    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.95,1.2,10), accentMat);
+    hair.position.set(0,3.1, -0.15); hair.rotation.x = Math.PI; group.add(hair);
+    const sword = new THREE.Mesh(new THREE.BoxGeometry(0.12,1.6,0.14), new THREE.MeshToonMaterial({ color:0xcccccc }));
+    sword.position.set(1.35,1.0,0); group.add(sword);
+    group.userData = { head, torso, armL, armR, sword };
+    return group;
+  }
+
+  const player1 = createFighter(0x6b4bff, 0xff79c6);
+  player1.position.x = -4; player1.position.y = 0.6;
+  scene.add(player1);
+
+  const player2 = createFighter(0xff6b6b, 0xffff66);
+  player2.position.x = 4; player2.position.y = 0.6; player2.rotation.y = Math.PI;
+  scene.add(player2);
+
+  const state = {
+    p1: { vel: new THREE.Vector3(), grounded: true, hp: 100 },
+    p2: { vel: new THREE.Vector3(), grounded: true, hp: 100 },
+    cpu: false,
+    running: true,
+    paused: false
+  };
+
+  const keys = {};
+  addEventListener('keydown', (e)=>{ keys[e.key.toLowerCase()] = true; handleToggleKeys(e); });
+  addEventListener('keyup', (e)=>{ keys[e.key.toLowerCase()] = false; });
+
+  function handleToggleKeys(e){
+    if (e.key.toLowerCase() === 'c') state.cpu = !state.cpu;
+    if (e.key.toLowerCase() === 'r') restart();
+    if (e.key.toLowerCase() === 'p') togglePause();
+  }
+
+  const hp1Bar = document.getElementById('hp1');
+  const hp2Bar = document.getElementById('hp2');
+  const centerMsg = document.getElementById('centerMsg');
+  const overlay = document.getElementById('overlay');
+
+  const GRAV = -28; const FRICTION = 12;
+  function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+
+  function attemptAttack(attacker, target, power, reach){
+    const d = attacker.position.distanceTo(target.position);
+    if (d <= reach + 0.8){ return { damage: power, knock: (attacker.position.x < target.position.x) ? 2 : -2 }; }
+    return null;
+  }
+
+  function cpuTick(dt){
+    const p = player2, t = player1;
+    const dx = t.position.x - p.position.x;
+    if (Math.abs(dx) > 1.6) { keys['arrowleft'] = dx < 0; keys['arrowright'] = dx > 0; }
+    else { keys['arrowleft']=false; keys['arrowright']=false; }
+    if (Math.random() < 0.01) keys[','] = true; else keys[',']=false;
+  }
+
+  let last = performance.now();
+  function animate(now){
+    const dt = Math.min(0.032, (now-last)/1000); last = now;
+    if (state.running && !state.paused){
+      updatePlayer(dt, player1, state.p1, { left: keys['a'], right: keys['d'], jump: keys['w'], light: keys['s'], heavy: keys['e'] });
+      if (state.cpu) cpuTick(dt);
+      updatePlayer(dt, player2, state.p2, { left: keys['arrowleft'], right: keys['arrowright'], jump: keys['arrowup'], light: keys[','], heavy: keys['.'] }, true);
+
+      if (keys['s']) {
+        const res = attemptAttack(player1, player2, 8, 2.2); if (res){ applyHit(state.p2, res.damage, res.knock); }
+      }
+      if (keys['e']){
+        const res = attemptAttack(player1, player2, 14, 2.0); if (res){ applyHit(state.p2, res.damage, res.knock*1.2); }
+      }
+      if (keys[',']){
+        const res = attemptAttack(player2, player1, 8, 2.2); if (res){ applyHit(state.p1, res.damage, res.knock); }
+      }
+      if (keys['.']){
+        const res = attemptAttack(player2, player1, 14, 2.0); if (res){ applyHit(state.p1, res.damage, res.knock*1.2); }
+      }
+
+      ['s','e',',','.'].forEach(k=>{ if (keys[k]) keys[k] = false; });
+
+      const mid = new THREE.Vector3().addVectors(player1.position, player2.position).multiplyScalar(0.5);
+      camera.position.x += (mid.x - camera.position.x) * 0.06;
+      camera.position.y += (2.5 - camera.position.y) * 0.06;
+      camera.lookAt(mid.x, 1.5, 0);
+
+      hp1Bar.style.width = (state.p1.hp)+'%'; hp2Bar.style.width = (state.p2.hp)+'%';
+
+      if (state.p1.hp <= 0 || state.p2.hp <= 0) {
+        state.running = false;
+        showResult(state.p1.hp <= 0 ? 'Player 2 Wins!' : 'Player 1 Wins!');
+      }
+    }
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+
+  function updatePlayer(dt, mesh, pdata, input){
+    pdata.vel.y += GRAV * dt;
+    let move = 0; if (input.left) move -= 6; if (input.right) move += 6;
+    pdata.vel.x += (move - pdata.vel.x) * Math.min(1, dt*FRICTION);
+    pdata.vel.x = clamp(pdata.vel.x, -8, 8);
+    if (input.jump && pdata.grounded){ pdata.vel.y = 10; pdata.grounded = false; }
+    mesh.position.x += pdata.vel.x * dt; mesh.position.y += pdata.vel.y * dt;
+    if (mesh.position.y <= 0.6){ mesh.position.y = 0.6; pdata.vel.y = 0; pdata.grounded = true; }
+    mesh.position.x = clamp(mesh.position.x, -10.5, 10.5);
+    if (pdata.vel.x > 0.3) mesh.rotation.y = 0; else if (pdata.vel.x < -0.3) mesh.rotation.y = Math.PI;
+    const t = performance.now() / 300;
+    mesh.userData.head.rotation.y = Math.sin(t) * 0.02;
+    mesh.userData.torso.rotation.x = Math.sin(t*0.6) * 0.02;
+  }
+
+  function applyHit(pdata, damage, knockback){
+    pdata.hp = clamp(pdata.hp - damage, 0, 100);
+    pdata.vel.x = knockback * 6;
+    pdata.vel.y = 6; pdata.grounded = false;
+  }
+
+  function showResult(text){
+    centerMsg.innerHTML = `<div style=\"background:rgba(0,0,0,0.55);padding:18px 26px;border-radius:12px;\">`+
+      `<div style=\"font-size:28px;font-weight:800;color:#fff;margin-bottom:8px\">${text}</div>`+
+      `<div style=\"display:flex;gap:10px;justify-content:center\"><button class=\"btn\" onclick=\"restart()\">Play Again</button></div>`+
+      `</div>`;
+  }
+
+  function togglePause(){
+    state.paused = !state.paused;
+    if (state.paused){
+      centerMsg.innerHTML = `<div style=\"background:rgba(0,0,0,0.6);padding:12px 20px;border-radius:10px;font-size:26px;\">Paused</div>`;
+    } else {
+      centerMsg.innerHTML = '';
+    }
+  }
+
+  function restart(){
+    state.p1.hp = 100; state.p2.hp = 100; state.running = true; state.paused = false;
+    state.p1.vel.set(0,0,0); state.p2.vel.set(0,0,0);
+    player1.position.set(-4,0.6,0); player2.position.set(4,0.6,0);
+    centerMsg.innerHTML = '';
+  }
+
+  restart();
+  requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

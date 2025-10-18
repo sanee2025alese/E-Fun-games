@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>E-Fun Bubbles—Pop</title>
+  <style>
+    :root{
+      --bg:#071029;
+      --panel: rgba(255,255,255,0.04);
+      --accent: #6ee7b7;
+      --glass: rgba(255,255,255,0.06);
+      --score-size: 20px;
+      --btn-size: 14px;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background: radial-gradient(1200px 600px at 10% 20%, rgba(110,231,183,0.06), transparent 8%), radial-gradient(800px 400px at 90% 80%, rgba(99,102,241,0.05), transparent 8%), var(--bg); color:#e6f0ff; display:flex; align-items:center; justify-content:center}
+
+    .wrapper{width:auto;max-width:980px;margin:24px; position:relative}
+    .panel{background:var(--panel); border-radius:16px; padding:12px; box-shadow: 0 10px 30px rgba(2,6,23,0.6); overflow:hidden}
+
+    #gameCanvas{display:block; width:100%; height:600px; background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.04)); border-radius:12px}
+
+    .hud{position:absolute; top:18px; left:18px; right:18px; display:flex; justify-content:space-between; align-items:center; pointer-events:none}
+    .left, .right{pointer-events:auto}
+
+    .score{background:var(--glass); padding:8px 12px; border-radius:999px; display:inline-flex; gap:12px; align-items:center; font-weight:600}
+    .score .value{font-size:var(--score-size)}
+
+    .controls{display:flex; gap:8px}
+    button{background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.06); color:inherit; padding:8px 10px; border-radius:10px; cursor:pointer; font-weight:600; font-size:var(--btn-size)}
+    button:active{transform:translateY(1px)}
+
+    .footer{margin-top:12px; display:flex; justify-content:space-between; color:rgba(230,240,255,0.6); font-size:13px}
+
+    .small{font-size:12px; opacity:0.85}
+    
+    a{
+      text-decoration: none;
+      color: white;
+    }
+
+    /* pop particle style (for accessibility / focus) */
+    canvas:focus{outline:3px solid rgba(110,231,183,0.08)}
+
+    @media (max-width:640px){ #gameCanvas{height:520px} }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="panel">
+      <div class="hud">
+        <div class="left">
+          <div class="score" id="scorebox">
+            <div>Score</div>
+            <div class="value" id="score">0</div>
+          </div>
+        </div>
+        <div class="right controls">
+          <button id="pauseBtn">Pause</button>
+          <button id="restartBtn">Restart</button>
+          <button><a href="./index.html">Home</a></button>
+        </div>
+      </div>
+
+      <canvas id="gameCanvas" tabindex="0"></canvas>
+
+      <div class="footer">
+        <div class="small">Click or tap bubbles to pop them • Hold <kbd>Shift</kbd> and click to pop a streak (power pop)</div>
+        <div class="small" id="levelText">Level 1</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // Bubbles Game — vanilla JS single-file
+  (function(){
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let DPR = Math.max(1, window.devicePixelRatio || 1);
+
+    function resize(){
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.floor(rect.width * DPR);
+      canvas.height = Math.floor(rect.height * DPR);
+      ctx.setTransform(DPR,0,0,DPR,0,0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // HUD
+    const scoreEl = document.getElementById('score');
+    const levelText = document.getElementById('levelText');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    // Game state
+    let bubbles = [];
+    let particles = [];
+    let running = true;
+    let lastSpawn = 0;
+    let spawnInterval = 700; // ms
+    let lastTime = performance.now();
+    let score = 0;
+    let level = 1;
+    let popStreak = 0;
+
+    function rand(min, max){ return Math.random()*(max-min)+min }
+    function pick(arr){ return arr[Math.floor(Math.random()*arr.length)] }
+
+    const colors = ['#6EE7B7','#60A5FA','#F0ABFC','#FCD34D','#FCA5A5','#93C5FD','#A78BFA'];
+
+    function spawnBubble(){
+      const w = canvas.width / DPR;
+      const h = canvas.height / DPR;
+      const size = rand(18, 70) * (1 - Math.min(0.5, (level-1)*0.06));
+      const x = rand(size, w - size);
+      const y = h + size + rand(10, 60);
+      const speed = rand(30, 90) + level*10 * (70/size);
+      const color = pick(colors);
+      const id = Math.random().toString(36).slice(2,9);
+      bubbles.push({x,y,r:size,vy:-speed, color, id, pop:false});
+    }
+
+    function spawnParticles(x,y,color,amount){
+      for(let i=0;i<amount;i++){
+        particles.push({x,y, vx:rand(-180,180)/100, vy:rand(-200,0)/100, life: rand(500,1000), t:0, color, size: rand(2,6)});
+      }
+    }
+
+    // Sound: brief pop using WebAudio
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playPop(pitch=600, duration=0.03){
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type='sine'; o.frequency.value = pitch;
+      g.gain.value = 0.001;
+      o.connect(g); g.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(0.7, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      o.start(now); o.stop(now + duration + 0.02);
+    }
+
+    // Pop logic
+    function popBubble(bub, power=false){
+      if(bub.pop) return;
+      bub.pop = true;
+      const base = Math.round(100 * (70 / bub.r));
+      const points = power ? Math.round(base * 3) : base;
+      score += points;
+      popStreak = power ? popStreak + 2 : popStreak + 1;
+      spawnParticles(bub.x, bub.y, bub.color, Math.min(30, Math.round(8 + bub.r/3)));
+      playPop(400 + Math.random()*600, 0.04 + Math.random()*0.02);
+
+      // small floating score marker
+      const s = {x:bub.x, y:bub.y, text: '+'+points, t:0, life:1000};
+      particles.push(s);
+
+      // remove bubble after small delay (to allow particle rendering)
+      setTimeout(()=>{
+        const idx = bubbles.indexOf(bub);
+        if(idx>-1) bubbles.splice(idx,1);
+      }, 50);
+    }
+
+    // Input handling
+    function getPointerPos(e){
+      const rect = canvas.getBoundingClientRect();
+      let clientX, clientY;
+      if(e.touches){ clientX = e.touches[0].clientX; clientY = e.touches[0].clientY; }
+      else { clientX = e.clientX; clientY = e.clientY; }
+      return {x: (clientX - rect.left), y: (clientY - rect.top)};
+    }
+
+    function onPointer(e){
+      if(!running) return;
+      if(audioCtx.state === 'suspended') audioCtx.resume();
+      const p = getPointerPos(e);
+      const power = e.shiftKey || (e.touches && e.touches.length>1);
+      // check top-most bubble hit
+      for(let i=bubbles.length-1;i>=0;i--){
+        const b = bubbles[i];
+        const dx = p.x - b.x; const dy = p.y - b.y;
+        if(dx*dx+dy*dy <= b.r*b.r){ popBubble(b, power); return }
+      }
+    }
+
+    canvas.addEventListener('mousedown', onPointer);
+    canvas.addEventListener('touchstart', function(e){ e.preventDefault(); onPointer(e); }, {passive:false});
+
+    // Pause / restart
+    pauseBtn.addEventListener('click', ()=>{ running = !running; pauseBtn.textContent = running? 'Pause':'Resume'; if(running) requestAnimationFrame(loop); else {} });
+    restartBtn.addEventListener('click', ()=>{ reset(); });
+
+    function reset(){ bubbles=[]; particles=[]; score=0; level=1; spawnInterval=700; popStreak=0; levelText.textContent = 'Level 1'; running=true; pauseBtn.textContent='Pause'; }
+
+    // Game loop
+    function loop(t){
+      const dt = t - lastTime; lastTime = t;
+      if(running){
+        // spawn
+        if(t - lastSpawn > spawnInterval){ lastSpawn = t; spawnBubble(); }
+
+        // increase difficulty gradually
+        if(t % 20000 < 16){ level = 1 + Math.floor(t/20000); spawnInterval = Math.max(220, 700 - (level-1)*40); levelText.textContent = 'Level ' + level; }
+
+        update(dt);
+      }
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    function update(dt){
+      const w = canvas.width / DPR; const h = canvas.height / DPR;
+      // bubbles
+      for(let i=bubbles.length-1;i>=0;i--){
+        const b = bubbles[i];
+        b.y += b.vy * (dt/1000);
+        b.x += Math.sin((b.y + i*13)/40) * 0.3; // gentle sway
+        if(b.y + b.r < -20) bubbles.splice(i,1);
+      }
+
+      // particles
+      for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        if(p.life){
+          p.t += dt; p.life -= dt;
+          p.vy += 0.002 * dt; p.x += p.vx * (dt/16); p.y += p.vy * (dt/16);
+          if(p.life <= 0) particles.splice(i,1);
+        } else {
+          // text marker particles (have t & life) — fade out
+          p.t += dt; if(p.t > p.life) particles.splice(i,1);
+        }
+      }
+
+      // gradually decay pop streak
+      popStreak = Math.max(0, popStreak - dt*0.004);
+
+      // update score display occasionally
+      scoreEl.textContent = score;
+    }
+
+    function render(){
+      const w = canvas.width / DPR; const h = canvas.height / DPR;
+      ctx.clearRect(0,0,w,h);
+
+      // subtle background bubbles
+      const grad = ctx.createLinearGradient(0,0,0,h);
+      grad.addColorStop(0, 'rgba(255,255,255,0.02)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.06)');
+      ctx.fillStyle = grad; ctx.fillRect(0,0,w,h);
+
+      // draw bubbles
+      for(const b of bubbles){
+        // glow
+        ctx.beginPath(); ctx.fillStyle = b.color; ctx.globalAlpha = 0.08; ctx.arc(b.x, b.y, b.r*1.8, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1;
+        // bubble
+        const radial = ctx.createRadialGradient(b.x - b.r*0.4, b.y - b.r*0.4, b.r*0.2, b.x, b.y, b.r);
+        radial.addColorStop(0, 'rgba(255,255,255,0.85)');
+        radial.addColorStop(0.08, 'rgba(255,255,255,0.25)');
+        radial.addColorStop(0.18, b.color);
+        radial.addColorStop(1, 'rgba(255,255,255,0.04)');
+        ctx.fillStyle = radial;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI*2); ctx.fill();
+
+        // rim
+        ctx.lineWidth = Math.max(1, Math.min(4, b.r*0.06));
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+        ctx.stroke();
+      }
+
+      // draw particles
+      for(const p of particles){
+        if(p.text){
+          // floating score text
+          ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+          ctx.font = '600 14px system-ui'; ctx.fillStyle = '#fff'; ctx.fillText(p.text, p.x, p.y - (p.t*0.03)); ctx.globalAlpha = 1;
+          continue;
+        }
+        ctx.globalAlpha = Math.max(0, p.life/1000);
+        ctx.fillStyle = p.color || '#fff';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1;
+      }
+
+      // HUD: small combo indicator
+      if(popStreak > 2){
+        ctx.save(); ctx.font = '700 18px system-ui'; ctx.fillStyle = 'rgba(255,255,255,' + Math.min(1, popStreak/8) + ')'; ctx.fillText('Combo x' + Math.floor(popStreak), 18, canvas.height/DPR - 18); ctx.restore();
+      }
+    }
+
+    // initial population
+    for(let i=0;i<6;i++) spawnBubble();
+
+    // make canvas keyboard accessible: press Space to pause/resume
+    canvas.addEventListener('keydown', (e)=>{ if(e.code==='Space'){ e.preventDefault(); running = !running; pauseBtn.textContent = running? 'Pause':'Resume'; } });
+
+    // start
+    resize();
+    lastTime = performance.now();
+
+    // small tip: allow user to save score if they want (localStorage)
+    if(localStorage.getItem('bubbles_best')){
+      // nothing by default, but code could be extended
+    }
+
+  })();
+  </script>
+</body>
+</html>

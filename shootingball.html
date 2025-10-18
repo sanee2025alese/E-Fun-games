@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>E-Fun Shooting Ball Game</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: radial-gradient(circle at bottom, #00111a 0%, #000 100%);
+      height: 100%;
+      width: 100%;
+    }
+    canvas {
+      display: block;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: transparent;
+    }
+    #ui {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      color: white;
+      font-family: Arial, sans-serif;
+      z-index: 10;
+      font-size: 18px;
+    }
+    #controls {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 10;
+    }
+    button {
+      background: rgba(255,255,255,0.2);
+      border: 1px solid white;
+      color: white;
+      font-size: 14px;
+      padding: 6px 10px;
+      margin: 3px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: rgba(255,255,255,0.4);
+    }
+    a{
+      text-decoration: none;
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div>Score: <span id="score">0</span></div>
+    <div>Level: <span id="level">1</span></div>
+    <div>Lives: <span id="lives">3</span></div>
+    <div>Time: <span id="timer">30</span>s</div>
+  </div>
+  <div id="controls">
+    <button id="pauseBtn">Pause</button>
+    <button id="restartBtn">Restart</button>
+    <button><a href="./index.html">Home</a></button>
+    <button id="muteBtn">Mute</button>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let cw = window.innerWidth;
+    let ch = window.innerHeight;
+    canvas.width = cw;
+    canvas.height = ch;
+
+    window.addEventListener('resize', () => {
+      cw = window.innerWidth;
+      ch = window.innerHeight;
+      canvas.width = cw;
+      canvas.height = ch;
+    });
+
+    const scoreEl = document.getElementById('score');
+    const levelEl = document.getElementById('level');
+    const livesEl = document.getElementById('lives');
+    const timerEl = document.getElementById('timer');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const muteBtn = document.getElementById('muteBtn');
+
+    let score = 0, level = 1, lives = 3, timer = 30;
+    let isPaused = false, isMuted = false;
+
+    const sounds = {
+      pop: new Audio('https://actions.google.com/sounds/v1/cartoon/pop.ogg'),
+      gift: new Audio('https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg')
+    };
+
+    const cannon = {
+      x: cw / 2,
+      y: ch - 60,
+      angle: 0
+    };
+
+    const bullets = [];
+    const bubbles = [];
+
+    function createBubble() {
+      const radius = 15 + Math.random() * 20;
+      const x = Math.random() * (cw - 2 * radius) + radius;
+      const y = Math.random() * (ch / 2);
+      const color = `hsl(${Math.random() * 360}, 100%, 60%)`;
+      bubbles.push({ x, y, radius, color });
+    }
+
+    for (let i = 0; i < 10; i++) createBubble();
+
+    function drawCannon(mouseX, mouseY) {
+      const dx = mouseX - cannon.x;
+      const dy = mouseY - cannon.y;
+      cannon.angle = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.translate(cannon.x, cannon.y);
+      ctx.rotate(cannon.angle);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(-5, -20, 10, 40);
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      // Draw white line for direction
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(200, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBubbles() {
+      for (const b of bubbles) {
+        const grad = ctx.createRadialGradient(b.x - b.radius/3, b.y - b.radius/3, 5, b.x, b.y, b.radius);
+        grad.addColorStop(0, '#fff');
+        grad.addColorStop(0.3, b.color);
+        grad.addColorStop(1, '#003');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawBullets() {
+      ctx.fillStyle = '#fffa';
+      for (const bullet of bullets) {
+        ctx.beginPath();
+        ctx.arc(bullet.x, bullet.y, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function shoot(mouseX, mouseY) {
+      const angle = Math.atan2(mouseY - cannon.y, mouseX - cannon.x);
+      const speed = 10;
+      bullets.push({
+        x: cannon.x,
+        y: cannon.y,
+        dx: Math.cos(angle) * speed,
+        dy: Math.sin(angle) * speed
+      });
+    }
+
+    document.addEventListener('click', (e) => shoot(e.clientX, e.clientY));
+
+    pauseBtn.onclick = () => (isPaused = !isPaused);
+    restartBtn.onclick = () => location.reload();
+    muteBtn.onclick = () => (isMuted = !isMuted);
+
+    function update() {
+      if (isPaused) return;
+
+      for (const bullet of bullets) {
+        bullet.x += bullet.dx;
+        bullet.y += bullet.dy;
+      }
+
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        const b = bubbles[i];
+        for (let j = bullets.length - 1; j >= 0; j--) {
+          const bullet = bullets[j];
+          const dx = b.x - bullet.x;
+          const dy = b.y - bullet.y;
+          if (Math.hypot(dx, dy) < b.radius + 8) {
+            bubbles.splice(i, 1);
+            bullets.splice(j, 1);
+            score += 10;
+            if (!isMuted) sounds.pop.play();
+            if (bubbles.length < 5) {
+              createBubble();
+            }
+            break;
+          }
+        }
+      }
+
+      timer -= 1/60;
+      if (timer <= 0) nextLevel();
+
+      if (level % 7 === 0 && timer > 29.5) giveGift();
+    }
+
+    function giveGift() {
+      if (!isMuted) sounds.gift.play();
+      score += 100;
+      lives += 1;
+      timer += 10;
+    }
+
+    function nextLevel() {
+      level++;
+      timer = 30;
+      for (let i = 0; i < 5 + level; i++) createBubble();
+    }
+
+    let mouse = {x: cw/2, y: ch/2};
+    document.addEventListener('mousemove', e => {
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+    });
+
+    function draw() {
+      ctx.clearRect(0, 0, cw, ch);
+      drawBubbles();
+      drawBullets();
+      drawCannon(mouse.x, mouse.y);
+      scoreEl.textContent = score;
+      levelEl.textContent = level;
+      livesEl.textContent = lives;
+      timerEl.textContent = Math.max(0, timer.toFixed(0));
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>

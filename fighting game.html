@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>E-Fun 3D Anime Fighting — Blue vs Red & Fire vs Ice</title>
+  <style>
+    :root{ --bg:#0b0f1a; --ui-glow: #6bf; }
+    html,body{height:100%;margin:0;background:var(--bg);font-family:Inter, system-ui, Arial;color:#e8f0ff}
+    canvas{display:block;width:100%;height:100vh}
+
+    /* UI containers */
+    .ui { position:absolute; inset:0; pointer-events:none; }
+    .topbar{position:absolute;left:12px;top:12px;pointer-events:auto}
+    .hud{position:absolute;left:12px;top:72px;pointer-events:auto}
+
+    .hp-wrap{width:360px;background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));padding:8px;border-radius:12px;margin-bottom:8px}
+    .hp{height:18px;border-radius:9px;width:100%;transform-origin:left}
+    .label{font-weight:800;color:#dfe9ff;margin-bottom:6px}
+
+    /* center messages and menus */
+    #center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+    .menu{pointer-events:auto;background:linear-gradient(180deg, rgba(0,0,0,0.55), rgba(0,0,0,0.65));padding:22px;border-radius:16px;border:1px solid rgba(255,255,255,0.06);min-width:360px;text-align:center}
+    .title{font-size:28px;font-weight:900;margin-bottom:10px}
+    .subtitle{font-size:13px;margin-bottom:18px;color:#cfe3ff}
+
+    /* buttons */
+    .btn{display:inline-block;padding:12px 18px;margin:8px;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));border:1px solid rgba(255,255,255,0.06);cursor:pointer;user-select:none;color:#fff;font-weight:800;box-shadow:0 6px 18px rgba(0,0,0,0.45);transition:transform .12s ease, box-shadow .12s ease}
+    .btn:hover{transform:translateY(-4px);box-shadow:0 12px 28px rgba(0,0,0,0.55)}
+    .btn.glow{box-shadow:0 6px 20px var(--ui-glow, #6bf);border:1px solid rgba(255,255,255,0.12)}
+
+    .themeRow{display:flex;gap:10px;justify-content:center;margin-top:10px}
+    .themeCard{padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);min-width:120px}
+
+    /* pause overlay */
+    #pauseMenu{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40}
+
+    /* win overlay */
+    #win{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:41}
+
+    /* bottom controls */
+    #controls{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:auto;color:#cfe3ff;padding:8px 14px;border-radius:999px;background:rgba(0,0,0,0.24);font-size:13px}
+
+    /* small text */
+    .small{font-size:12px;color:#bcd}
+
+    /* responsive */
+    @media (max-width:600px){ .menu{min-width:260px} .hp-wrap{width:260px} }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div class="ui">
+    <div class="topbar">
+      <div class="label">3D Anime Arena</div>
+      <div class="small">Theme: <span id="activeTheme">Blue vs Red</span></div>
+    </div>
+
+    <div class="hud" style="left:12px;top:72px">
+      <div class="hp-wrap"><div class="label">Player 1</div><div id="hp1" class="hp" style="width:100%;background:linear-gradient(90deg,#8ef,#56f)"></div></div>
+    </div>
+
+    <div class="hud" style="right:12px;top:72px;text-align:right">
+      <div class="hp-wrap" style="margin-left:auto"><div class="label">Player 2</div><div id="hp2" class="hp" style="width:100%;background:linear-gradient(90deg,#f66,#ffb)"></div></div>
+    </div>
+
+    <div id="center"></div>
+
+    <div id="pauseMenu"></div>
+    <div id="win"></div>
+
+    <div id="controls">Controls — P: Pause • R: Restart • C: Toggle CPU (in-match) • Player1: A/D move • W jump • S light • E heavy • Player2: ←/→ • ↑ jump • , light • . heavy</div>
+  </div>
+
+  <!-- three.js -->
+  <script src="https://unpkg.com/three@0.152.2/build/three.min.js"></script>
+
+  <script>
+  // ---- Game with menu, pause menu, play-again, and smarter AI ----
+  const canvas = document.getElementById('game');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x081026);
+
+  const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 1000);
+  camera.position.set(0,8,18);
+
+  function resize(){ camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); }
+  addEventListener('resize', resize); resize();
+
+  // Lights & arena
+  const dir = new THREE.DirectionalLight(0xffffff, 1.05); dir.position.set(5,10,2); scene.add(dir);
+  const amb = new THREE.AmbientLight(0xffffff, 0.35); scene.add(amb);
+  const arena = new THREE.Group();
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(12,64), new THREE.MeshStandardMaterial({color:0x071233, metalness:0.05, roughness:0.8}));
+  floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; arena.add(floor);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(12.2,0.6,16,128), new THREE.MeshStandardMaterial({color:0x1b1f55, emissive:0x112266, emissiveIntensity:0.6}));
+  ring.rotation.x = Math.PI/2; ring.position.y = 0.02; arena.add(ring);
+  scene.add(arena);
+
+  // create fighters function
+  function createFighter(primary, accent){
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(1,1.6,4,8), new THREE.MeshToonMaterial({color:primary})); body.position.y=1; g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.9,16,12), new THREE.MeshToonMaterial({color:0xffe0d6})); head.position.y=2.6; g.add(head);
+    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.95,1.2,10), new THREE.MeshToonMaterial({color:accent})); hair.position.set(0,3.1,-0.15); hair.rotation.x = Math.PI; g.add(hair);
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.18,0.18,1.0,8), new THREE.MeshToonMaterial({color:primary})); armL.position.set(-1.2,1.2,0); g.add(armL);
+    const armR = armL.clone(); armR.position.x = 1.2; g.add(armR);
+    g.userData = { body, head, armL, armR };
+    return g;
+  }
+
+  // players
+  const p1 = createFighter(0x6b4bff,0xff79c6); p1.position.set(-4,0.6,0); p1.scale.set(1.05,1.05,1.05); scene.add(p1);
+  const p2 = createFighter(0xff6b6b,0xffff66); p2.position.set(4,0.6,0); p2.rotation.y = Math.PI; scene.add(p2);
+
+  // game state
+  const state = { p1:{vel:new THREE.Vector3(), grounded:true,hp:100}, p2:{vel:new THREE.Vector3(), grounded:true,hp:100}, cpu:false, running:false, paused:false, mode:'menu', theme:'blue' };
+
+  // UI refs
+  const center = document.getElementById('center'); const pauseMenu = document.getElementById('pauseMenu'); const win = document.getElementById('win'); const activeTheme = document.getElementById('activeTheme');
+  const hp1 = document.getElementById('hp1'); const hp2 = document.getElementById('hp2');
+
+  // keyboard
+  const keys = {};
+  addEventListener('keydown', e=>{ keys[e.key.toLowerCase()]=true; handleSpecialKeys(e); });
+  addEventListener('keyup', e=>{ keys[e.key.toLowerCase()]=false; });
+
+  function handleSpecialKeys(e){
+    if (state.mode === 'match'){
+      if (e.key.toLowerCase() === 'p') togglePause();
+      if (e.key.toLowerCase() === 'r') restartMatch();
+      if (e.key.toLowerCase() === 'c') state.cpu = !state.cpu;
+    }
+  }
+
+  // menu creation
+  function showMainMenu(){ state.mode='menu'; state.running=false; state.paused=false; clearOverlays();
+    center.innerHTML = `<div class=\"menu\">`+
+      `<div class=\"title\">ANIME ARENA</div><div class=\"subtitle\">Choose Mode & Theme</div>`+
+      `<div><button class=\"btn glow\" id=\"pvp\">Play vs Player</button><button class=\"btn glow\" id=\"pvc\">Play vs Computer</button></div>`+
+      `<div class=\"themeRow\">`+
+        `<div class=\"themeCard\"><div class=\"small\">Blue vs Red</div><button class=\"btn\" id=\"themeBlue\">Select</button></div>`+
+        `<div class=\"themeCard\"><div class=\"small\">Fire vs Ice</div><button class=\"btn\" id=\"themeFire\">Select</button></div>`+
+      `</div>`+
+      `<div style=\"margin-top:10px;color:#cfe3ff;font-size:13px\">Keyboard: P Pause • R Restart • C Toggle CPU (in-match)</div>`+
+    `</div>`;
+    document.getElementById('pvp').onclick = ()=>startMatch(false);
+    document.getElementById('pvc').onclick = ()=>startMatch(true);
+    document.getElementById('themeBlue').onclick = ()=>setTheme('blue');
+    document.getElementById('themeFire').onclick = ()=>setTheme('fire');
+  }
+
+  function clearOverlays(){ center.innerHTML=''; pauseMenu.innerHTML=''; win.innerHTML=''; }
+
+  // set theme
+  function setTheme(t){ state.theme = t; activeTheme.textContent = t==='blue' ? 'Blue vs Red' : 'Fire vs Ice'; applyThemeColors(); }
+  function applyThemeColors(){ if (state.theme==='blue'){ document.documentElement.style.setProperty('--ui-glow','#66b7ff'); scene.background = new THREE.Color(0x081026); hp1.style.background='linear-gradient(90deg,#8ef,#56f)'; hp2.style.background='linear-gradient(90deg,#f66,#ffb)'; }
+    else { document.documentElement.style.setProperty('--ui-glow','#ff8844'); scene.background = new THREE.Color(0x140a06); hp1.style.background='linear-gradient(90deg,#ffb74d,#ff5f5f)'; hp2.style.background='linear-gradient(90deg,#66e7ff,#ccf)'; }
+  }
+
+  // start match
+  function startMatch(useCPU){ state.mode='match'; state.cpu=useCPU; state.running=true; state.paused=false; resetPositions(); clearOverlays(); }
+  function restartMatch(){ state.p1.hp=100; state.p2.hp=100; state.running=true; state.paused=false; state.p1.vel.set(0,0,0); state.p2.vel.set(0,0,0); resetPositions(); clearOverlays(); }
+  function resetPositions(){ p1.position.set(-4,0.6,0); p2.position.set(4,0.6,0); p1.rotation.y = 0; p2.rotation.y = Math.PI; }
+
+  // Pause menu
+  function togglePause(){ if (state.mode!=='match') return; state.paused=!state.paused; renderPauseMenu(); }
+  function renderPauseMenu(){ if (state.paused){ pauseMenu.style.display='block'; pauseMenu.innerHTML = `<div class=\"menu\">`+
+      `<div class=\"title\">PAUSED</div>`+
+      `<div style=\"margin-bottom:12px\"><button class=\"btn glow\" id=\"resume\">Resume</button><button class=\"btn\" id=\"playAgain\">Play Again</button><button class=\"btn\" id=\"quit\">Quit</button></div>`+
+      `</div>`;
+    document.getElementById('resume').onclick = ()=>{ state.paused=false; pauseMenu.innerHTML=''; };
+    document.getElementById('playAgain').onclick = ()=>{ restartMatch(); pauseMenu.innerHTML=''; };
+    document.getElementById('quit').onclick = ()=>{ showMainMenu(); };
+  } else { pauseMenu.style.display='none'; pauseMenu.innerHTML=''; }
+  }
+
+  // win screen
+  function showWin(text){ state.running=false; win.style.display='block'; win.innerHTML = `<div class=\"menu\">`+
+      `<div class=\"title\">${text}</div>`+
+      `<div style=\"margin-top:8px\"><button class=\"btn glow\" id=\"again2\">Play Again</button><button class=\"btn\" id=\"backMenu\">Back to Menu</button></div>`+
+    `</div>`;
+    document.getElementById('again2').onclick = ()=>{ restartMatch(); win.innerHTML=''; };
+    document.getElementById('backMenu').onclick = ()=>{ showMainMenu(); };
+  }
+
+  // smarter AI: simple state machine
+  const ai = { state:'idle', timer:0 };
+  function aiTick(dt){ if (!state.cpu || state.mode!=='match' || !state.running || state.paused) return;
+    ai.timer -= dt;
+    const dx = p1.position.x - p2.position.x; const dist = Math.abs(dx);
+    // if low hp, be aggressive or defensive randomly
+    const p1Attacking = Math.random() < 0.02; // rough
+    if (ai.timer <= 0){
+      if (dist > 3.2) { ai.state = 'approach'; ai.timer = 0.6; }
+      else if (dist <= 3.2 && dist > 1.6){ ai.state = 'pressure'; ai.timer = 0.8; }
+      else { ai.state = (Math.random()<0.7) ? 'attack' : 'feint'; ai.timer = 0.6 + Math.random()*0.6; }
+    }
+
+    // execute
+    if (ai.state === 'approach'){ keys['arrowleft']= dx < 0; keys['arrowright']= dx > 0; keys[','] = false; keys['.'] = false; }
+    else if (ai.state === 'pressure'){ keys['arrowleft']= dx < 0; keys['arrowright']= dx > 0; if (Math.random()<0.25) keys[',']=true; }
+    else if (ai.state === 'attack'){ // decide light / heavy
+      if (Math.random()<0.65) keys[',']=true; else keys['.']=true;
+      // sometimes jump attack
+      if (Math.random() < 0.18 && state.p2.grounded){ keys['arrowup'] = true; }
+    } else if (ai.state === 'feint'){ // move forward then quick retreat
+      if (Math.random()<0.5){ keys['arrowleft']= dx < 0; keys['arrowright']= dx > 0; } else { keys['arrowleft']= dx > 0; keys['arrowright']= dx < 0; }
+      if (Math.random()<0.2) { keys[',']=true; }
+    }
+
+    // small random dodges when player attacks
+    if (state.p1.hp < 70 && Math.random() < 0.02 && state.p2.grounded){ keys['arrowup'] = true; }
+
+    // decay attack presses slowly so they're not sticky
+    ['comma','.'].forEach(k=>{});
+  }
+
+  // Actually map keys names used earlier: use ',', '.' as key names in keys object
+  function pressKey(name){ keys[name] = true; setTimeout(()=>keys[name]=false, 120); }
+
+  // attempt attack function
+  function attemptAttack(attacker, target, power, reach){ const d = attacker.position.distanceTo(target.position); if (d <= reach + 0.8) return {damage:power, knock: (attacker.position.x < target.position.x)?2:-2}; return null; }
+
+  // apply hit
+  function applyHit(p, damage, knock){ p.hp = Math.max(0, p.hp - damage); p.vel.x = knock*6; p.vel.y = 5; p.grounded=false; }
+
+  const GRAV=-28, FRICTION=12; function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+  // update per player
+  function updateController(dt, mesh, pdata, input){ pdata.vel.y += GRAV*dt; let move=0; if (input.left) move -= 6; if (input.right) move += 6; pdata.vel.x += (move - pdata.vel.x)*Math.min(1,dt*FRICTION); pdata.vel.x = clamp(pdata.vel.x, -8, 8); if (input.jump && pdata.grounded){ pdata.vel.y = 10; pdata.grounded=false; }
+    mesh.position.x += pdata.vel.x*dt; mesh.position.y += pdata.vel.y*dt; if (mesh.position.y <= 0.6){ mesh.position.y = 0.6; pdata.vel.y=0; pdata.grounded=true; }
+    mesh.position.x = clamp(mesh.position.x, -10.5, 10.5);
+    if (pdata.vel.x > 0.3) mesh.rotation.y = 0; else if (pdata.vel.x < -0.3) mesh.rotation.y = Math.PI;
+    const t = performance.now()/300; mesh.userData.head.rotation.y = Math.sin(t)*0.02; mesh.userData.body.rotation.x = Math.sin(t*0.6)*0.02;
+  }
+
+  // main loop
+  let last = performance.now(); function loop(now){ const dt = Math.min(0.032,(now-last)/1000); last=now; if (state.running && !state.paused && state.mode==='match'){
+      // player 1 input
+      updateController(dt, p1, state.p1, { left: keys['a'], right: keys['d'], jump: keys['w'], light: keys['s'], heavy: keys['e'] });
+      // AI tick for p2 decisions
+      if (state.cpu) aiTick(dt);
+      // player 2 input
+      updateController(dt, p2, state.p2, { left: keys['arrowleft'], right: keys['arrowright'], jump: keys['arrowup'], light: keys[','], heavy: keys['.'] });
+
+      // attacks checks
+      if (keys['s']){ const r=attemptAttack(p1,p2,8,2.2); if (r) applyHit(state.p2,r.damage,r.knock); }
+      if (keys['e']){ const r=attemptAttack(p1,p2,14,2.0); if (r) applyHit(state.p2,r.damage,r.knock*1.2); }
+      if (keys[',']){ const r=attemptAttack(p2,p1,8,2.2); if (r) applyHit(state.p1,r.damage,r.knock); }
+      if (keys['.']){ const r=attemptAttack(p2,p1,14,2.0); if (r) applyHit(state.p1,r.damage,r.knock*1.2); }
+
+      // decay one-frame attack keys
+      ['s','e',',','.','arrowup','w'].forEach(k=>{ if (keys[k]) keys[k]=false; });
+
+      // camera follow
+      const mid = new THREE.Vector3().addVectors(p1.position,p2.position).multiplyScalar(0.5);
+      camera.position.x += (mid.x - camera.position.x)*0.06; camera.position.y += (2.5 - camera.position.y)*0.06; camera.lookAt(mid.x,1.5,0);
+
+      // HUD
+      hp1.style.width = state.p1.hp + '%'; hp2.style.width = state.p2.hp + '%';
+
+      // win check
+      if (state.p1.hp <= 0 || state.p2.hp <= 0){ const text = state.p1.hp<=0? 'Player 2 Wins!':'Player 1 Wins!'; showWin(text); }
+    }
+    renderer.render(scene,camera); requestAnimationFrame(loop);
+  }
+
+  // helpers
+  function showToast(text, time=1200){ const el = document.createElement('div'); el.className='menu'; el.style.padding='10px 16px'; el.style.minWidth='220px'; el.innerHTML = `<div style=\"font-weight:800\">${text}</div>`; center.appendChild(el); setTimeout(()=>{ if (center.contains(el)) center.removeChild(el); }, time); }
+
+  // start by showing the main menu
+  applyThemeColors(); showMainMenu(); requestAnimationFrame(loop);
+
+  // expose some functions for buttons used in HTML
+  window.startMatch = startMatch; window.restartMatch = restartMatch; window.showMainMenu = showMainMenu; window.togglePause = togglePause;
+  </script>
+</body>
+</html>

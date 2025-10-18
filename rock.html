@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rock, Paper, Scissors</title>
+    <link rel="stylesheet" href="styles.css">
+    <style>
+    *{
+    margin: 0%;
+    padding: 0%;
+    box-sizing: border-box;
+    }
+    body{
+        background: linear-gradient( hsl(214, 47%, 23%), hwb(238 8% 78%));
+        color: white;
+    }
+    .container{
+        height: 400%;
+        width: auto;
+        background: linear-gradient( hsl(214, 47%, 23%), hsl(214 47% 23%)) ;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        
+        /* justify-content: center; */
+    }
+    nav{
+        height: 150px;
+        width: 700px;
+        border: 3px solid hsl(217, 16%, 45%);
+        border-radius: 15px;
+        margin-top: 20px;
+        padding: 20px;
+        display: flex;
+    }
+    .score{
+        height: 100%;
+        width: 200px;
+        background-color: white;
+        margin-left: 50%;
+        border-radius: 15px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+    .score{
+        color: hsl(229, 64%, 46%);
+    }
+    h1{
+        font-size: 50px;
+    }
+    .line-one{
+        display: flex;
+    }
+    #paper{
+        height: 150px;
+        width: 150px;
+        border-radius: 50%;
+        border: 30px solid hsl(230, 89%, 65%);
+        background-color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 10px;
+        margin-left: 15px;
+    }
+    #scissor{
+        height: 150px;
+        width: 150px;
+        border-radius: 50%;
+        border: 30px solid hsl(40, 84%, 53%);
+        background-color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 10px;
+        margin-left: 20px;
+    }
+    #rock{
+        height: 150px;
+        width: 150px;
+        border-radius: 50%;
+        border: 30px solid hsl(349, 70%, 56%);
+        background-color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        /* margin: auto;
+        margin-left: 100px;
+        margin-right: 50px;
+        padding: 20px; */
+    }
+    .line-two{
+        display: flex;
+        margin-left: 30%;
+    }
+    button{
+        height: 40px;
+        width: 90px;
+        margin-left: 110%;
+        border: 3px solid white;
+        border-radius: 7px;
+        background-color: hsl(214, 47%, 23%);
+        color: white;
+        cursor: pointer;
+    }
+    .hidden {
+    display: none;
+    }
+    .btn-holder{
+        display: flex;
+    }
+    a{
+        text-decoration: none;
+        color: white;
+    }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <nav>
+        <img src="./logo.png" alt="">
+        <div class="score">
+            <p class="sco">score</p>
+            <h1 id="score">0</h1>
+        </div>
+        </nav>
+        <div class="content choices">
+            <div class="line-one">
+                <div id="paper"  class="choice paper" data-choice="paper">
+                <img src="./icon-paper.png" alt="" id="image-paper">
+                </div>
+
+                <div id="scissor" class="choice scissors" data-choice="scissors">
+                <img src="./icon-scissors.png" alt="" id="image-scissors">
+                </div>
+
+            </div>
+            <div class="line-two">
+
+                <div id="rock" class="choice rock" data-choice="rock">
+                <img src="./icon-rock.png" alt="" id="image-rock">
+                </div>
+
+        </div>
+        <div class="btn-hoolder">
+            <button id="rules">Rules</button>
+            <button><a href="./index.html">Home</a></button>
+        </div>
+        </div>
+
+ 
+        <div class="result hidden">
+            <div>
+                <h3>YOU PICKED</h3>
+                <div id="your-pick"></div>
+            </div>
+            <div>
+                <h2 id="winner-text"></h2>
+                <button id="play-again">PLAY AGAIN</button>
+            </div>
+            <div>
+                <h3>THE HOUSE PICKED</h3>
+                <div id="house-pick"></div>
+            </div>
+            </div>
+
+        <!-- <button id="rules-btn">RULES</button> -->
+        </div>
+    </div>   
+    <script>
+        const choices = document.querySelectorAll('.choice');
+        const resultDiv = document.querySelector('.result');
+        const choiceDiv = document.querySelector('.choices');
+        const yourPick = document.getElementById('your-pick');
+        const housePick = document.getElementById('house-pick');
+        const winnerText = document.getElementById('winner-text');
+        const playAgain = document.getElementById('play-again');
+        const scoreEl = document.getElementById('score');
+
+        let score = 0;
+
+        choices.forEach(choice => {
+        choice.addEventListener('click', () => {
+            const userChoice = choice.dataset.choice;
+            const options = ['rock', 'paper', 'scissors'];
+            const houseChoice = options[Math.floor(Math.random() * 3)];
+
+            const winner = getWinner(userChoice, houseChoice);
+            updateUI(userChoice, houseChoice, winner);
+        });
+        });
+
+        function getWinner(user, house) {
+        if (user === house) return 'draw';
+        if (
+            (user === 'rock' && house === 'scissors') ||
+            (user === 'paper' && house === 'rock') ||
+            (user === 'scissors' && house === 'paper')
+        ) return 'win';
+        return 'lose';
+        }
+
+        function updateUI(user, house, result) {
+        choiceDiv.classList.add('hidden');
+        resultDiv.classList.remove('hidden');
+
+        yourPick.innerHTML = `<img src="./icon-${user}.png" alt="${user}" id="">`;
+        housePick.innerHTML = `<img src="./icon-${house}.png" alt="${house}">`;
+
+        if (result === 'win') {
+            winnerText.textContent = 'YOU WIN';
+            score++;
+        } else if (result === 'lose') {
+            winnerText.textContent = 'YOU LOSE';
+            score--;
+        } else {
+            winnerText.textContent = 'DRAW';
+        }
+
+        scoreEl.textContent = score;
+        }
+
+        playAgain.addEventListener('click', () => {
+        resultDiv.classList.add('hidden');
+        choiceDiv.classList.remove('hidden');
+        });
+    </script>
+</body>
+</html>
